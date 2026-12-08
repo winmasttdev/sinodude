@@ -312,13 +312,29 @@ impl SinodudeSerialProgrammer {
     }
 
     pub fn connect(&mut self) -> Result<(), SinodudeSerialProgrammerError> {
-        eprintln!("Connecting to target MCU...");
-        self.send_command(cmd::CMD_CONNECT)?;
-        self.expect_ok()
-            .map_err(|_| SinodudeSerialProgrammerError::ConnectionFailed)?;
-        self.connected = true;
-        eprintln!("Connected to target MCU");
-        Ok(())
+        // Retry entry for a while. With an externally powered target (no
+        // MOSFET power switching), entry only succeeds when a connect
+        // attempt happens to land within ~20ms of target power-on, so the
+        // user power-cycles the target (unplug/replug its USB) while we
+        // retry. Each attempt takes ~100ms in the firmware.
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            eprintln!("Connecting to target MCU... (replug target USB power repeatedly)");
+            self.send_command(cmd::CMD_CONNECT)?;
+            match self.expect_ok() {
+                Ok(()) => {
+                    self.connected = true;
+                    eprintln!("Connected to target MCU");
+                    return Ok(());
+                }
+                Err(_) => {
+                    if Instant::now() >= deadline {
+                        return Err(SinodudeSerialProgrammerError::ConnectionFailed);
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+        }
     }
 
     pub fn disconnect(&mut self) -> Result<(), SinodudeSerialProgrammerError> {
